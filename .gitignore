@@ -1,0 +1,8 @@
+﻿# 워크 소환 (Work Summon)
+*.lnk
+Thumbs.db
+desktop.ini
+*.dialog.png
+*.log
+works.json
+워크소환_인수인계.md
