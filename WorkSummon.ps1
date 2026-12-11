@@ -9,7 +9,7 @@ param(
     [string]$SmokeTest   # 개발용: 화면을 이 경로에 PNG로 저장하고 닫는다
 )
 
-Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Xaml, UIAutomationClient, UIAutomationTypes
 Add-Type @"
 using System; using System.Runtime.InteropServices;
 public static class WsWin {
@@ -109,22 +109,63 @@ function Get-ExplorerWindows {
     return $list
 }
 
-# 지금 열려 있는 폴더 창(탭 포함)을 저장용 목록으로
+# 창의 탭 줄에 보이는 탭 이름을 왼쪽부터 읽는다. 읽지 못하면 $null (탭이 없는 Windows 10 등).
+function Get-TabStripNames([long]$hwnd) {
+    try {
+        $A = [System.Windows.Automation.AutomationElement]
+        $scope = [System.Windows.Automation.TreeScope]::Descendants
+        $root = $A::FromHandle([IntPtr]$hwnd)
+        $strip = $root.FindFirst($scope, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Tab)))
+        if (-not $strip) { return $null }
+        $items = $strip.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::TabItem)))
+        return @($items | ForEach-Object { [string]$_.Current.Name })
+    } catch { Write-WsLog "tab order read failed: $_"; return $null }
+}
+
+# 한 창의 탭들을 화면에 보이는 순서로 정렬한다.
+# Shell.Application은 탭을 '연 순서'로 돌려주므로, 끌어서 옮긴 탭은 화면 순서와 다르다.
+# 탭 줄의 이름과 폴더 제목을 맞춰 순서를 정하고, 맞추지 못한 탭은 원래 순서대로 뒤에 붙인다.
+function Sort-TabsByScreen([long]$hwnd, $tabs) {
+    $tabs = @($tabs)
+    if ($tabs.Count -lt 2) { return $tabs }
+    $names = Get-TabStripNames $hwnd
+    if (-not $names) { return $tabs }
+    $left = [System.Collections.ArrayList]@($tabs)
+    $sorted = @()
+    foreach ($n in $names) {
+        for ($i = 0; $i -lt $left.Count; $i++) {
+            if ($left[$i].title -eq $n) { $sorted += $left[$i]; $left.RemoveAt($i); break }
+        }
+    }
+    Write-WsLog "tab order hwnd=$hwnd screen=[$($names -join ' | ')] unmatched=$($left.Count)"
+    return @($sorted + @($left))
+}
+
+# 지금 열려 있는 폴더 창(탭 포함)을 저장용 목록으로. 탭은 화면에 보이는 순서대로 담는다.
 function Get-OpenFolders {
     $out = @()
-    $groupOf = @{}   # 같은 창의 탭들은 HWND가 같다 -> 같은 묶음 번호
+    $byWindow = [ordered]@{}   # 같은 창의 탭들은 HWND가 같다 -> 한 묶음
     foreach ($e in Get-ExplorerWindows) {
         if (-not $e.visible) { continue }
-        $w = $e.com
-        if (-not $groupOf.ContainsKey($e.hwnd)) { $groupOf[$e.hwnd] = $groupOf.Count + 1 }
-        $f = [ordered]@{ path = $e.path; title = $e.title; group = $groupOf[$e.hwnd]; left = $null; top = $null; width = $null; height = $null; max = $false }
-        try {
-            $f.max = [WsWin]::IsZoomed([IntPtr]$e.hwnd)
-            if ($w.Left -gt -30000) {   # 최소화된 창은 좌표가 의미 없다
-                $f.left = [int]$w.Left; $f.top = [int]$w.Top; $f.width = [int]$w.Width; $f.height = [int]$w.Height
-            }
-        } catch { }
-        $out += [pscustomobject]$f
+        $key = "h$($e.hwnd)"
+        if (-not $byWindow.Contains($key)) { $byWindow[$key] = New-Object System.Collections.ArrayList }
+        [void]$byWindow[$key].Add($e)
+    }
+    $group = 0
+    foreach ($key in @($byWindow.Keys)) {
+        $group++
+        $tabs = @($byWindow[$key])
+        foreach ($e in (Sort-TabsByScreen $tabs[0].hwnd $tabs)) {
+            $w = $e.com
+            $f = [ordered]@{ path = $e.path; title = $e.title; group = $group; left = $null; top = $null; width = $null; height = $null; max = $false }
+            try {
+                $f.max = [WsWin]::IsZoomed([IntPtr]$e.hwnd)
+                if ($w.Left -gt -30000) {   # 최소화된 창은 좌표가 의미 없다
+                    $f.left = [int]$w.Left; $f.top = [int]$w.Top; $f.width = [int]$w.Width; $f.height = [int]$w.Height
+                }
+            } catch { }
+            $out += [pscustomobject]$f
+        }
     }
     return $out
 }

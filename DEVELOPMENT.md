@@ -26,6 +26,8 @@
 
 ### 저장
 - `Shell.Application` COM의 `Windows()`로 탐색기 탭을 전부 얻는다. 한 창의 탭들은 HWND가 같으므로 같은 `group` 번호를 준다.
+- **탭 순서**: `Windows()`는 탭을 '연 순서'로 돌려주므로, 끌어서 옮긴 탭은 화면 순서와 다르다. 그래서 UI 자동화로 창의 탭 줄(`ControlType.Tab` 아래 `TabItem`)을 왼쪽부터 읽고, 탭 이름과 폴더 제목을 맞춰 정렬한다 (`Get-TabStripNames`, `Sort-TabsByScreen`). 못 맞춘 탭은 원래 순서로 뒤에 붙고, 탭 줄을 못 읽으면(탭이 없는 Windows 10 등) 원래 순서를 쓴다. 한 창에 이름이 같은 폴더가 여러 개면 그것들끼리는 순서가 바뀔 수 있다.
+- 소환은 저장된 순서대로 탭을 하나씩 만든다. 새 탭(`0xA21B`)은 항상 맨 끝에 붙으므로 저장 순서가 그대로 화면 순서가 된다.
 - 폴더마다 `path, title, group, left, top, width, height, max`를 `works.json`에 적는다.
 - `group`이 `null`인 폴더(`폴더 추가`로 넣은 것)는 혼자 한 창으로 뜬다.
 - `group` 속성이 없는 옛 데이터는 읽을 때 "위치·크기가 같던 창 = 한 창의 탭"으로 추정해 묶는다 (`Import-Works`).
